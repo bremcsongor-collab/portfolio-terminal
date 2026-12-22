@@ -90,16 +90,29 @@ def fx_symbols(port, base):
 
 
 def fetch_prices(tickers, fx_syms, years):
+    import time
+
     import yfinance as yf
 
     syms = list(dict.fromkeys(tickers + ["SPY", "QQQ"] + list(fx_syms.values())))
-    raw = yf.download(syms, period=f"{years}y", auto_adjust=True, progress=False, group_by="column")
-    close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]]
-    close = close.dropna(axis=1, how="all").ffill(limit=5)
-    missing = [t for t in tickers if t not in close.columns]
-    if missing:
-        raise SystemExit(f"Nem sikerült árat letölteni ezekhez: {', '.join(missing)}. Ellenőrizd a ticker jelölését (pl. OTP.BD).")
-    return close
+    # A Yahoo/yfinance időnként átmenetileg hibázik (üres válasz, hiányzó
+    # tickerek) – ilyenkor újrapróbálkozunk, mielőtt hibát dobnánk.
+    missing = list(tickers)
+    for attempt in range(1, 4):
+        try:
+            raw = yf.download(syms, period=f"{years}y", auto_adjust=True, progress=False, group_by="column")
+            if raw is None or len(raw) == 0:
+                raise ValueError("üres válasz a Yahoo Finance-től")
+            close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]]
+            close = close.dropna(axis=1, how="all").ffill(limit=5)
+            missing = [t for t in tickers if t not in close.columns]
+            if not missing:
+                return close
+        except Exception:
+            missing = list(tickers)
+        if attempt < 3:
+            time.sleep(20 * attempt)
+    raise SystemExit(f"Nem sikerült árat letölteni ezekhez: {', '.join(missing)}. Ellenőrizd a ticker jelölését (pl. OTP.BD).")
 
 
 def demo_prices(port, fx_syms, n=1900, seed=3):
